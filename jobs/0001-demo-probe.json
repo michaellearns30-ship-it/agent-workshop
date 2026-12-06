@@ -1,0 +1,5 @@
+{
+  "id": "0001-demo-probe",
+  "kind": "probe",
+  "note": "first run: prove the worker exists and report what machine it got"
+}
