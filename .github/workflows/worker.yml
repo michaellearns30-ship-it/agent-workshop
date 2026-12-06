@@ -1,0 +1,36 @@
+name: worker
+
+# A push that adds a job file is the trigger. Nothing else. No pull_request, no forks.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "jobs/*.json"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: worker
+  cancel-in-progress: false
+
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run pending jobs
+        run: python3 tools/run_job.py
+      - name: Commit results
+        run: |
+          git config user.name "agent-worker"
+          git config user.email "agent-worker@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+          else
+            git commit -m "results: run $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push
+          fi
