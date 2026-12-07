@@ -1,0 +1,9 @@
+{
+  "id": "0007-cube-proof3",
+  "kind": "run",
+  "args": {
+    "command": "bash tools/cube_oneclick.sh > /tmp/install.log 2>&1; echo \"install exit=$?\"; bash tools/cube_sandbox_proof.sh",
+    "timeout": 1500
+  },
+  "note": "Third attempt. Template now built with cpu_count=2 and memory_mb=2048 (previously zero, which the scheduler read as unplaceable). If create still fails, dump node/quota diagnostics."
+}

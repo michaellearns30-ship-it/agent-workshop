@@ -2,7 +2,6 @@
 # Run AFTER tools/cube_oneclick.sh. Proves the thing actually works:
 #   build a template -> create a sandbox -> run a command inside it ->
 #   write and delete a file inside it -> destroy it -> list again.
-# Prints a short PASS/FAIL block at the end, because that is what survives truncation.
 
 python3 -m venv /tmp/csdk >/dev/null 2>&1
 /tmp/csdk/bin/pip install --quiet --disable-pip-version-check cubesandbox 2>&1 | tail -2
@@ -20,10 +19,16 @@ name = None
 def show(x, limit=400):
     return str(x)[:limit]
 
-# 1. template
 print("\n[1] templates before:", Template.list(config=c))
 try:
-    tb = Template.build(image="python:3.11-slim", name="proof", writable_layer_size="2G", config=c)
+    tb = Template.build(
+        image="python:3.11-slim",
+        name="proof",
+        writable_layer_size="2G",
+        cpu_count=2,
+        memory_mb=2048,
+        config=c,
+    )
     print("[1] build started:", show(tb, 300))
     terminal = ("success", "succeeded", "ready", "failed", "error", "cancelled")
     status = tb
@@ -35,16 +40,14 @@ try:
             break
     st = str(getattr(status, "status", "")).lower()
     info = Template.get(tb.template_id, config=c)
-    print("[1] final:", st, "| template_id:", tb.template_id)
-    print("[1] info:", show(info, 400))
+    print("[1] final:", st, "| template_id:", tb.template_id, "| cpu:", getattr(info, "cpu_count", None), "| mem_mb:", getattr(info, "memory_mb", None))
     verdict["template"] = f"{st} (id {tb.template_id})"
     name = getattr(info, "name", None) or tb.template_id
     if st not in ("success", "succeeded", "ready"):
         try:
-            logs = Template.get_build_logs(tb.template_id, tb.build_id, config=c)
-            print("[1] build logs (tail):", show(logs, 1500))
+            print("[1] build logs:", show(Template.get_build_logs(tb.template_id, tb.build_id, config=c), 1200))
         except Exception as exc:
-            print("[1] no build logs:", show(exc, 200))
+            print("[1] no logs:", show(exc, 200))
         raise SystemExit(1)
 except SystemExit:
     raise
@@ -52,9 +55,8 @@ except Exception as exc:
     verdict["template"] = f"FAILED {type(exc).__name__}: {show(exc, 300)}"
     print("[1] template build failed:", verdict["template"])
 
-print("[1] usable template name:", name)
+print("[1] usable template:", name)
 
-# 2. sandbox
 sb = None
 try:
     sb = Sandbox.create(template=name, config=c, timeout=300)
@@ -63,9 +65,24 @@ try:
 except Exception as exc:
     verdict["create"] = f"FAILED {type(exc).__name__}: {show(exc, 300)}"
     print("\n[2] create failed:", verdict["create"])
+    print("[2] node/quota diagnostics:")
+    import subprocess
+    for cmd in (["cubeopscli", "--help"], ["cubemastercli", "--help"]):
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            print("  $", " ".join(cmd))
+            print("   ", (p.stdout or p.stderr).strip()[:700].replace("\n", "\n    "))
+        except Exception as exc2:
+            print("  ", cmd[0], "failed:", show(exc2, 100))
+    for url in ("http://127.0.0.1:3010/nodes", "http://127.0.0.1:3010/api/v1/nodes", "http://127.0.0.1:8089/nodes"):
+        try:
+            import urllib.request
+            with urllib.request.urlopen(url, timeout=10) as r:
+                print("  ", r.status, url, r.read(400).decode(errors="replace"))
+        except Exception as exc3:
+            print("  ", url, "->", show(exc3, 80))
 
 if sb is not None:
-    # 3. command inside
     try:
         out = sb.commands.run("echo MARKER-FROM-INSIDE-A-CUBESANDBOX; uname -a; id; cat /etc/os-release | head -2")
         print("\n[3] command output:")
@@ -75,7 +92,6 @@ if sb is not None:
         verdict["command"] = f"FAILED {type(exc).__name__}: {show(exc, 300)}"
         print("\n[3] command failed:", verdict["command"])
 
-    # 4. reset test
     try:
         sb.commands.run("mkdir -p /tmp/proof && echo one > /tmp/proof/f")
         before = str(sb.commands.run("ls -la /tmp/proof"))
@@ -87,7 +103,6 @@ if sb is not None:
     except Exception as exc:
         verdict["reset"] = f"FAILED {type(exc).__name__}: {show(exc, 300)}"
 
-    # 5. destroy
     try:
         print("\n[5] kill:", show(sb.kill(), 200))
         verdict["kill"] = "ok"
