@@ -1,6 +1,8 @@
 name: triposr
 
 # One image in, one .glb out, on the free CPU runner. No GPU, no API key.
+# Dependency set is pinned to the combination proven on a 4-core CPU machine:
+# torch 2.5.1+cpu, numpy 1.26.4, trimesh 4.0.5, rembg 2.0.69, moderngl 5.10.0.
 on:
   workflow_dispatch:
     inputs:
@@ -43,14 +45,12 @@ jobs:
       - name: TripoSR dependencies
         run: |
           git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git /tmp/triposr
-          python -m pip install "numpy<2" scikit-build-core pybind11 ninja matplotlib
+          python -m pip install scikit-build-core pybind11 ninja cmake matplotlib
           python -m pip install --no-build-isolation "git+https://github.com/tatsy/torchmcubes.git"
-          python -m pip install onnxruntime "rembg[cpu]" moderngl==5.10.0
-          python -m pip install omegaconf==2.3.0 "Pillow==10.1.0" einops==0.7.0 transformers==4.35.0 trimesh==4.0.5 huggingface-hub "imageio[ffmpeg]" xatlas==0.0.9
-          # rembg and transformers pull numpy 2 back in; trimesh 4.0.5 calls ndarray.ptp()
-          # which numpy 2 removed, so the last word on numpy has to be this one.
-          python -m pip install "numpy<2"
-          python -c "import numpy, trimesh; print('numpy', numpy.__version__, '| trimesh', trimesh.__version__)"
+          python -m pip install onnxruntime "rembg==2.0.69" "moderngl==5.10.0" omegaconf==2.3.0 "Pillow==10.1.0" einops==0.7.0 transformers==4.35.0 trimesh==4.0.5 huggingface-hub "imageio[ffmpeg]" xatlas==0.0.9
+          # last word on numpy: trimesh 4.0.5 calls ndarray.ptp(), removed in numpy 2
+          python -m pip install --force-reinstall --no-deps "numpy==1.26.4"
+          python -c "import numpy, trimesh, rembg; print('numpy', numpy.__version__, '| trimesh', trimesh.__version__, '| rembg', rembg.__version__)" | tee /tmp/imports.log
 
       - name: Weights
         run: python -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('stabilityai/TripoSR','model.ckpt'))"
@@ -58,8 +58,7 @@ jobs:
       - name: Import check
         continue-on-error: true
         run: |
-          python -c "import numpy; print('numpy', numpy.__version__)" | tee /tmp/imports.log
-          ( cd /tmp/triposr && python -c "import tsr.system, tsr.bake_texture, tsr.utils, torchmcubes, rembg, onnxruntime, moderngl; print('all imports OK')" ) 2>&1 | tee -a /tmp/imports.log
+          ( cd /tmp/triposr && python -c "import numpy, tsr.system, tsr.bake_texture, tsr.utils, torchmcubes, rembg, onnxruntime, moderngl; print('all imports OK, numpy', numpy.__version__)" ) 2>&1 | tee -a /tmp/imports.log
 
       - name: Generate meshes on CPU
         continue-on-error: true
@@ -78,9 +77,10 @@ jobs:
             log="/tmp/run-$name.log"
             if [ ! -f "$img" ]; then echo "missing $name" >> /tmp/timings.txt; continue; fi
             start=$(date +%s)
+            python -c "import numpy; print('numpy at run time', numpy.__version__)" > "$log"
             if ( cd /tmp/triposr && python run.py "$img" --device cpu \
                  --output-dir "$GITHUB_WORKSPACE/out/$name" \
-                 --model-save-format glb --mc-resolution "$MC_RES" ) > "$log" 2>&1; then
+                 --model-save-format glb --mc-resolution "$MC_RES" ) >> "$log" 2>&1; then
               cp "$GITHUB_WORKSPACE/out/$name/0/mesh.glb" "models/triposr-$name.glb"
               echo "ok $name $(( $(date +%s) - start ))s" >> /tmp/timings.txt
             else
@@ -88,7 +88,7 @@ jobs:
             fi
           done
           cat /tmp/timings.txt
-          tail -n 20 /tmp/run-*.log 2>/dev/null
+          tail -n 12 /tmp/run-*.log 2>/dev/null
 
       - name: Preview images
         continue-on-error: true
@@ -164,8 +164,6 @@ jobs:
             models/*
             results/triposr-*
 
-      # Every git failure is written as an annotation, because annotations are readable
-      # without signing in to GitHub, and a job log is not.
       - name: Commit results
         if: always()
         continue-on-error: true
