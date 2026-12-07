@@ -1,0 +1,9 @@
+{
+  "id": "0011-cube-final",
+  "kind": "run",
+  "args": {
+    "command": "bash tools/cube_oneclick.sh > /tmp/install.log 2>&1; echo \"install exit=$?\"; bash tools/cube_final.sh",
+    "timeout": 1500
+  },
+  "note": "Seventh attempt: the only zeroed resource was createConcurrent. Set a full quota spec, restart cubelet so the agent adopts it, then create. If it still refuses, dump the CubeMaster and Cubelet journals."
+}
