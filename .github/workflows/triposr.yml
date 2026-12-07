@@ -47,6 +47,10 @@ jobs:
           python -m pip install --no-build-isolation "git+https://github.com/tatsy/torchmcubes.git"
           python -m pip install onnxruntime "rembg[cpu]" moderngl==5.10.0
           python -m pip install omegaconf==2.3.0 "Pillow==10.1.0" einops==0.7.0 transformers==4.35.0 trimesh==4.0.5 huggingface-hub "imageio[ffmpeg]" xatlas==0.0.9
+          # rembg and transformers pull numpy 2 back in; trimesh 4.0.5 calls ndarray.ptp()
+          # which numpy 2 removed, so the last word on numpy has to be this one.
+          python -m pip install "numpy<2"
+          python -c "import numpy, trimesh; print('numpy', numpy.__version__, '| trimesh', trimesh.__version__)"
 
       - name: Weights
         run: python -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('stabilityai/TripoSR','model.ckpt'))"
@@ -54,7 +58,8 @@ jobs:
       - name: Import check
         continue-on-error: true
         run: |
-          ( cd /tmp/triposr && python -c "import tsr.system, tsr.bake_texture, tsr.utils, torchmcubes, rembg, onnxruntime, moderngl; print('all imports OK')" ) 2>&1 | tee /tmp/imports.log
+          python -c "import numpy; print('numpy', numpy.__version__)" | tee /tmp/imports.log
+          ( cd /tmp/triposr && python -c "import tsr.system, tsr.bake_texture, tsr.utils, torchmcubes, rembg, onnxruntime, moderngl; print('all imports OK')" ) 2>&1 | tee -a /tmp/imports.log
 
       - name: Generate meshes on CPU
         continue-on-error: true
@@ -124,16 +129,17 @@ jobs:
               except Exception as e:
                   entry['error'] = str(e)[:200]
               meshes.append(entry)
+          import numpy
           doc = {'ran_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                  'runner': {'cores': os.cpu_count(), 'device': 'cpu', 'platform': platform.platform()},
-                 'python': platform.python_version(),
+                 'python': platform.python_version(), 'numpy': numpy.__version__,
                  'inputs': os.environ.get('INPUT_EXAMPLES'), 'mc_resolution': os.environ.get('INPUT_MC_RESOLUTION'),
                  'imports': tail('/tmp/imports.log', 10), 'runs': rows, 'meshes': meshes}
           pathlib.Path('results').mkdir(exist_ok=True)
           stamp = doc['ran_at_utc'].replace(':', '').replace('-', '')[:15]
           json_path = pathlib.Path(f'results/triposr-{stamp}.json')
           json_path.write_text(json.dumps(doc, indent=2) + '\n')
-          lines = ['# TripoSR on the free CPU runner', '', f"Run at {doc['ran_at_utc']} on {doc['runner']['cores']} vCPU, device `cpu`, Python {doc['python']}.", '', '## Attempts', '']
+          lines = ['# TripoSR on the free CPU runner', '', f"Run at {doc['ran_at_utc']} on {doc['runner']['cores']} vCPU, device `cpu`, Python {doc['python']}, numpy {doc['numpy']}.", '', '## Attempts', '']
           for r in rows:
               lines.append(f"- {r['name']}: {r['result']} in {r.get('seconds','?')}s")
           lines += ['', '## Meshes', '']
@@ -166,8 +172,6 @@ jobs:
         run: |
           git config user.name "agent-worker"
           git config user.email "agent-worker@users.noreply.github.com"
-          echo "::notice::remote=$(git remote -v | head -1)"
-          echo "::notice::status=$(git status --short | head -5 | tr '\n' ' ')"
           git add -A || echo "::error::git add failed rc=$?"
           if git diff --cached --quiet; then
             echo "::warning::nothing staged, so nothing to push"
@@ -188,3 +192,10 @@ jobs:
           done
           echo "::error::push failed 3 times :: $(tail -5 /tmp/push.log | tr '\n' ' ' | cut -c1-600)"
           exit 1
+
+      - name: Fail if no model was produced
+        run: |
+          if [ -z "$(ls -A models 2>/dev/null)" ]; then
+            echo "::error::no .glb was produced - see results/triposr-*.md for the error tail"
+            exit 1
+          fi
