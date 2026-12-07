@@ -1,0 +1,9 @@
+{
+  "id": "0003-cube-prereq",
+  "kind": "run",
+  "args": {
+    "command": "bash tools/cube_check.sh",
+    "timeout": 420
+  },
+  "note": "Michael asked whether CubeSandbox could work for us. Measure its real prerequisites on a free runner: KVM, kernel, glibc, XFS storage, release assets, and whether the Python SDK installs."
+}
