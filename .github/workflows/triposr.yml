@@ -10,7 +10,7 @@ on:
         required: false
       mc_resolution:
         description: Marching-cubes grid resolution
-        default: "256"
+        default: "192"
         required: false
 
 permissions:
@@ -45,7 +45,8 @@ jobs:
           git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git /tmp/triposr
           python -m pip install "numpy<2" scikit-build-core pybind11 ninja matplotlib
           python -m pip install --no-build-isolation "git+https://github.com/tatsy/torchmcubes.git"
-          python -m pip install omegaconf==2.3.0 "Pillow==10.1.0" einops==0.7.0 transformers==4.35.0 trimesh==4.0.5 rembg huggingface-hub "imageio[ffmpeg]" xatlas==0.0.9
+          python -m pip install onnxruntime "rembg[cpu]"
+          python -m pip install omegaconf==2.3.0 "Pillow==10.1.0" einops==0.7.0 transformers==4.35.0 trimesh==4.0.5 huggingface-hub "imageio[ffmpeg]" xatlas==0.0.9
 
       - name: Weights
         run: python -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('stabilityai/TripoSR','model.ckpt'))"
@@ -55,7 +56,7 @@ jobs:
         run: |
           python - <<'PY' 2>&1 | tee /tmp/imports.log
           import importlib
-          for name in ['torch', 'trimesh', 'rembg', 'numpy', 'torchmcubes', 'omegaconf', 'einops', 'transformers', 'xatlas', 'PIL']:
+          for name in ['torch', 'trimesh', 'rembg', 'onnxruntime', 'numpy', 'torchmcubes', 'omegaconf', 'einops', 'transformers', 'xatlas', 'PIL']:
               try:
                   m = importlib.import_module(name)
                   print(f'OK {name} {getattr(m, "__version__", "")}')
@@ -70,9 +71,11 @@ jobs:
         env:
           EXAMPLES: ${{ inputs.examples }}
           MC_RES: ${{ inputs.mc_resolution }}
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
         run: |
           EXAMPLES="${EXAMPLES:-chair horse}"
-          MC_RES="${MC_RES:-256}"
+          MC_RES="${MC_RES:-192}"
           echo "examples: $EXAMPLES | mc-resolution: $MC_RES"
           mkdir -p models out
           : > /tmp/timings.txt
