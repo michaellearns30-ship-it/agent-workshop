@@ -45,7 +45,7 @@ jobs:
           git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git /tmp/triposr
           python -m pip install "numpy<2" scikit-build-core pybind11 ninja matplotlib
           python -m pip install --no-build-isolation "git+https://github.com/tatsy/torchmcubes.git"
-          python -m pip install onnxruntime "rembg[cpu]"
+          python -m pip install onnxruntime "rembg[cpu]" moderngl==5.10.0
           python -m pip install omegaconf==2.3.0 "Pillow==10.1.0" einops==0.7.0 transformers==4.35.0 trimesh==4.0.5 huggingface-hub "imageio[ffmpeg]" xatlas==0.0.9
 
       - name: Weights
@@ -56,15 +56,14 @@ jobs:
         run: |
           python - <<'PY' 2>&1 | tee /tmp/imports.log
           import importlib
-          for name in ['torch', 'trimesh', 'rembg', 'onnxruntime', 'numpy', 'torchmcubes', 'omegaconf', 'einops', 'transformers', 'xatlas', 'PIL']:
+          for name in ['torch', 'trimesh', 'rembg', 'onnxruntime', 'numpy', 'torchmcubes', 'omegaconf', 'einops', 'transformers', 'xatlas', 'moderngl', 'PIL']:
               try:
                   m = importlib.import_module(name)
                   print(f'OK {name} {getattr(m, "__version__", "")}')
               except Exception as e:
                   print(f'FAIL {name}: {type(e).__name__}: {e}')
-          import torch
-          print('threads', torch.get_num_threads())
           PY
+          ( cd /tmp/triposr && python -c "import tsr.system, tsr.bake_texture, tsr.utils; print('triposr package imports OK')" ) 2>&1 | tee -a /tmp/imports.log
 
       - name: Generate meshes on CPU
         continue-on-error: true
@@ -138,7 +137,7 @@ jobs:
                  'runner': {'cores': os.cpu_count(), 'device': 'cpu', 'platform': platform.platform()},
                  'python': platform.python_version(),
                  'inputs': os.environ.get('INPUT_EXAMPLES'), 'mc_resolution': os.environ.get('INPUT_MC_RESOLUTION'),
-                 'imports': tail('/tmp/imports.log', 15), 'runs': rows, 'meshes': meshes}
+                 'imports': tail('/tmp/imports.log', 18), 'runs': rows, 'meshes': meshes}
           pathlib.Path('results').mkdir(exist_ok=True)
           stamp = doc['ran_at_utc'].replace(':', '').replace('-', '')[:15]
           json_path = pathlib.Path(f'results/triposr-{stamp}.json')
