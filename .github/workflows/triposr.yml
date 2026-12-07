@@ -1,0 +1,140 @@
+name: triposr
+
+# One image in, one .glb out, on the free CPU runner. No GPU, no API key.
+on:
+  workflow_dispatch:
+    inputs:
+      examples:
+        description: Names from TripoSR/examples (without .png), space separated
+        default: "chair horse"
+        required: false
+      mc_resolution:
+        description: Marching-cubes grid resolution
+        default: "256"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: triposr
+  cancel-in-progress: false
+
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake libgl1 libglib2.0-0
+
+      - name: CPU PyTorch
+        run: |
+          python -m pip install --upgrade pip wheel
+          python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+
+      - name: TripoSR dependencies
+        run: |
+          git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git /tmp/triposr
+          python -m pip install "numpy<2" scikit-build-core pybind11 ninja matplotlib
+          python -m pip install --no-build-isolation "git+https://github.com/tatsy/torchmcubes.git"
+          python -m pip install omegaconf==2.3.0 "Pillow==10.1.0" einops==0.7.0 transformers==4.35.0 trimesh==4.0.5 rembg huggingface-hub "imageio[ffmpeg]" xatlas==0.0.9
+
+      - name: Weights
+        run: python -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('stabilityai/TripoSR','model.ckpt'))"
+
+      - name: Generate meshes on CPU
+        run: |
+          mkdir -p models out
+          : > /tmp/timings.txt
+          for name in ${{ inputs.examples }}; do
+            img="/tmp/triposr/examples/$name.png"
+            if [ ! -f "$img" ]; then echo "missing $name" >> /tmp/timings.txt; continue; fi
+            start=$(date +%s)
+            if ( cd /tmp/triposr && python run.py "$img" --device cpu \
+                 --output-dir "$GITHUB_WORKSPACE/out/$name" \
+                 --model-save-format glb --mc-resolution "${{ inputs.mc_resolution }}" ); then
+              cp "$GITHUB_WORKSPACE/out/$name/0/mesh.glb" "models/triposr-$name.glb"
+              echo "ok $name $(( $(date +%s) - start ))s" >> /tmp/timings.txt
+            else
+              echo "fail $name $(( $(date +%s) - start ))s" >> /tmp/timings.txt
+            fi
+          done
+          cat /tmp/timings.txt
+
+      - name: Preview images
+        run: |
+          for f in models/*.glb; do
+            [ -f "$f" ] || continue
+            python tools/glb_preview.py "$f" "${f%.glb}.png" || echo "preview failed: $f"
+          done
+
+      - name: Results file
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, platform
+          rows = []
+          for line in pathlib.Path('/tmp/timings.txt').read_text().splitlines():
+              parts = line.split()
+              if len(parts) < 3:
+                  rows.append({'name': parts & ['-'] , 'result': line}); continue
+              rows.append({'name': parts[1], 'result': parts[0], 'seconds': parts[2].rstrip('s')})
+          meshes = []
+          for p in sorted(pathlib.Path('models').glob('*.glb')):
+              entry = {'file': p.name, 'bytes': p.stat().st_size}
+              try:
+                  import trimesh
+                  m = trimesh.load(str(p), force='mesh')
+                  entry['vertices'] = int(len(m.vertices))
+                  entry['faces'] = int(len(m.faces))
+                  entry['watertight'] = bool(m.is_watertight)
+                  entry['bounds_mm'] = [round(float(x) * 1000, 1) for x in m.extents]
+              except Exception as e:
+                  entry['error'] = str(e)[:200]
+              meshes.append(entry)
+          doc = {'ran_at_utc': os.popen('date -u +%Y-%m-%dT%H:%M:%SZ').read().strip(),
+                 'runner': {'cpu': platform.processor() or 'unknown', 'cores': os.cpu_count(), 'device': 'cpu'},
+                 'inputs': os.environ.get('INPUT_EXAMPLES', ''), 'mc_resolution': os.environ.get('INPUT_MC_RESOLUTION', ''),
+                 'runs': rows, 'meshes': meshes}
+          pathlib.Path('results').mkdir(exist_ok=True)
+          stamp = doc['ran_at_utc'].replace(':', '').replace('-', '')[:15]
+          json_path = pathlib.Path(f'results/triposr-{stamp}.json')
+          json_path.write_text(json.dumps(doc, indent=2) + '\n')
+          lines = ['# TripoSR on the free CPU runner', '', f"Run at {doc['ran_at_utc']} on {doc['runner']['cores']} vCPU, device `cpu`.", '', '| example | result | wall time | glb size | verts | faces |', '| --- | --- | --- | --- | --- | --- |']
+          for m in meshes:
+              base = m['file'].removeprefix('triposr-').removesuffix('.glb')
+              run = next((r for r in rows if r.get('name') == base), {})
+              lines.append(f"| {base} | {run.get('result','?')} | {run.get('seconds','?')}s | {m['bytes']/1024:.0f} KB | {m.get('vertices','-')} | {m.get('faces','-')} |")
+          lines += ['', 'Generated by `.github/workflows/triposr.yml`; models in `models/`, previews beside them.', '']
+          json_path.with_suffix('.md').write_text('\n'.join(lines))
+          print('\n'.join(lines))
+          PY
+        env:
+          INPUT_EXAMPLES: ${{ inputs.examples }}
+          INPUT_MC_RESOLUTION: ${{ inputs.mc_resolution }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: triposr-output
+          path: |
+            models/*
+            results/triposr-*
+
+      - name: Commit results
+        run: |
+          git config user.name "agent-worker"
+          git config user.email "agent-worker@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+          else
+            git commit -m "triposr: CPU mesh $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push
+          fi
