@@ -33,7 +33,7 @@ jobs:
       - name: Toolchain
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential cmake libgl1 libglib2.0-0
+          sudo apt-get install -y -qq build-essential cmake libgl1 libglib2.0-0 libgomp1
 
       - name: CPU PyTorch
         run: |
@@ -50,7 +50,23 @@ jobs:
       - name: Weights
         run: python -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('stabilityai/TripoSR','model.ckpt'))"
 
+      - name: Import check
+        continue-on-error: true
+        run: |
+          python - <<'PY' 2>&1 | tee /tmp/imports.log
+          import importlib
+          for name in ['torch', 'trimesh', 'rembg', 'numpy', 'torchmcubes', 'omegaconf', 'einops', 'transformers', 'xatlas', 'PIL']:
+              try:
+                  m = importlib.import_module(name)
+                  print(f'OK {name} {getattr(m, "__version__", "")}')
+              except Exception as e:
+                  print(f'FAIL {name}: {type(e).__name__}: {e}')
+          import torch
+          print('threads', torch.get_num_threads())
+          PY
+
       - name: Generate meshes on CPU
+        continue-on-error: true
         env:
           EXAMPLES: ${{ inputs.examples }}
           MC_RES: ${{ inputs.mc_resolution }}
@@ -62,24 +78,23 @@ jobs:
           : > /tmp/timings.txt
           for name in $EXAMPLES; do
             img="/tmp/triposr/examples/$name.png"
+            log="/tmp/run-$name.log"
             if [ ! -f "$img" ]; then echo "missing $name" >> /tmp/timings.txt; continue; fi
             start=$(date +%s)
             if ( cd /tmp/triposr && python run.py "$img" --device cpu \
                  --output-dir "$GITHUB_WORKSPACE/out/$name" \
-                 --model-save-format glb --mc-resolution "$MC_RES" ); then
+                 --model-save-format glb --mc-resolution "$MC_RES" ) > "$log" 2>&1; then
               cp "$GITHUB_WORKSPACE/out/$name/0/mesh.glb" "models/triposr-$name.glb"
               echo "ok $name $(( $(date +%s) - start ))s" >> /tmp/timings.txt
             else
-              echo "fail $name $(( $(date +%s) - start ))s" >> /tmp/timings.txt
+              echo "fail $name $(( $(date +%s) - start ))s $log" >> /tmp/timings.txt
             fi
           done
           cat /tmp/timings.txt
-          if [ -z "$(ls -A models)" ]; then
-            echo "::error::no .glb was produced - see the timings above"
-            exit 1
-          fi
+          tail -n 20 /tmp/run-*.log 2>/dev/null
 
       - name: Preview images
+        continue-on-error: true
         run: |
           for f in models/*.glb; do
             [ -f "$f" ] || continue
@@ -87,51 +102,67 @@ jobs:
           done
 
       - name: Results file
+        continue-on-error: true
         env:
           INPUT_EXAMPLES: ${{ inputs.examples }}
           INPUT_MC_RESOLUTION: ${{ inputs.mc_resolution }}
         run: |
           python - <<'PY'
           import json, os, pathlib, platform, time
+          def tail(path, n=25):
+              p = pathlib.Path(path)
+              return p.read_text(errors='replace').splitlines()[-n:] if p.exists() else []
           rows = []
-          for line in pathlib.Path('/tmp/timings.txt').read_text().splitlines():
+          for line in pathlib.Path('/tmp/timings.txt').read_text().splitlines() if pathlib.Path('/tmp/timings.txt').exists() else []:
               parts = line.split()
-              if len(parts) == 3:
-                  rows.append({'name': parts[1], 'result': parts[0], 'seconds': parts[2].rstrip('s')})
+              if len(parts) >= 3:
+                  rows.append({'name': parts[1], 'result': parts[0], 'seconds': parts[2].rstrip('s'), 'log_tail': tail(f'/tmp/run-{parts[1]}.log')})
               elif parts:
-                  rows.append({'name': parts[-1], 'result': parts[0]})
+                  rows.append({'name': parts[-1], 'result': parts[0], 'log_tail': []})
           meshes = []
           for p in sorted(pathlib.Path('models').glob('*.glb')):
               entry = {'file': p.name, 'bytes': p.stat().st_size}
               try:
                   import trimesh
                   m = trimesh.load(str(p), force='mesh')
-                  entry['vertices'] = int(len(m.vertices))
-                  entry['faces'] = int(len(m.faces))
-                  entry['watertight'] = bool(m.is_watertight)
-                  entry['bounds_mm'] = [round(float(x) * 1000, 1) for x in m.extents]
+                  entry.update(vertices=int(len(m.vertices)), faces=int(len(m.faces)),
+                               watertight=bool(m.is_watertight),
+                               bounds_mm=[round(float(x) * 1000, 1) for x in m.extents])
               except Exception as e:
                   entry['error'] = str(e)[:200]
               meshes.append(entry)
           doc = {'ran_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                  'runner': {'cores': os.cpu_count(), 'device': 'cpu', 'platform': platform.platform()},
+                 'python': platform.python_version(),
                  'inputs': os.environ.get('INPUT_EXAMPLES'), 'mc_resolution': os.environ.get('INPUT_MC_RESOLUTION'),
-                 'runs': rows, 'meshes': meshes}
+                 'imports': tail('/tmp/imports.log', 15), 'runs': rows, 'meshes': meshes}
           pathlib.Path('results').mkdir(exist_ok=True)
           stamp = doc['ran_at_utc'].replace(':', '').replace('-', '')[:15]
           json_path = pathlib.Path(f'results/triposr-{stamp}.json')
           json_path.write_text(json.dumps(doc, indent=2) + '\n')
-          lines = ['# TripoSR on the free CPU runner', '', f"Run at {doc['ran_at_utc']} on {doc['runner']['cores']} vCPU, device `cpu`.", '', '| example | result | wall time | glb size | verts | faces | watertight |', '| --- | --- | --- | --- | --- | --- | --- |']
-          for m in meshes:
-              base = m['file'].removeprefix('triposr-').removesuffix('.glb')
-              run = next((r for r in rows if r.get('name') == base), {})
-              lines.append(f"| {base} | {run.get('result','?')} | {run.get('seconds','?')}s | {m['bytes']/1024:.0f} KB | {m.get('vertices','-')} | {m.get('faces','-')} | {m.get('watertight','-')} |")
-          lines += ['', 'Generated by `.github/workflows/triposr.yml`; models in `models/`, preview PNGs beside them.', '']
-          json_path.with_suffix('.md').write_text('\n'.join(lines))
+          lines = ['# TripoSR on the free CPU runner', '', f"Run at {doc['ran_at_utc']} on {doc['runner']['cores']} vCPU, device `cpu`, Python {doc['python']}.", '', '## Attempts', '']
+          for r in rows:
+              lines.append(f"- {r['name']}: {r['result']} in {r.get('seconds','?')}s")
+          lines += ['', '## Meshes', '']
+          if meshes:
+              lines += ['| file | size | verts | faces | watertight |', '| --- | --- | --- | --- | --- |']
+              for m in meshes:
+                  lines.append(f"| {m['file']} | {m['bytes']/1024:.0f} KB | {m.get('vertices','-')} | {m.get('faces','-')} | {m.get('watertight','-')} |")
+          else:
+              lines.append('No .glb was produced. Import check output:')
+              lines.append('')
+              lines.append('```')
+              lines += doc['imports'] or ['(no import log)']
+              lines.append('```')
+          for r in rows:
+              if r['result'] != 'ok' and r.get('log_tail'):
+                  lines += ['', f"## Error tail: {r['name']}", '', '```'] + r['log_tail'] + ['```']
+          json_path.with_suffix('.md').write_text('\n'.join(lines) + '\n')
           print('\n'.join(lines))
           PY
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: triposr-output
           path: |
@@ -139,6 +170,7 @@ jobs:
             results/triposr-*
 
       - name: Commit results
+        if: always()
         run: |
           git config user.name "agent-worker"
           git config user.email "agent-worker@users.noreply.github.com"
@@ -146,6 +178,13 @@ jobs:
           if git diff --cached --quiet; then
             echo "nothing to commit"
           else
-            git commit -m "triposr: CPU mesh $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git commit -m "triposr: CPU mesh attempt $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             git push
+          fi
+
+      - name: Fail if no model was produced
+        run: |
+          if [ -z "$(ls -A models 2>/dev/null)" ]; then
+            echo "::error::no .glb was produced - see results/triposr-*.md for the error tail"
+            exit 1
           fi
