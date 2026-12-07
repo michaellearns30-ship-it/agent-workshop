@@ -1,0 +1,9 @@
+{
+  "id": "0005-cube-proof",
+  "kind": "run",
+  "args": {
+    "command": "bash tools/cube_oneclick.sh > /tmp/install.log 2>&1; echo \"install exit=$?\"; tail -n 25 /tmp/install.log; bash tools/cube_sandbox_proof.sh",
+    "timeout": 1500
+  },
+  "note": "Install, then build a template from python:3.11-slim, create a sandbox, run a command inside it, write and delete a file, destroy the sandbox. This is the proof Michael asked for."
+}
