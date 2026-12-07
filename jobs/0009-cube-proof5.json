@@ -1,0 +1,9 @@
+{
+  "id": "0009-cube-proof5",
+  "kind": "run",
+  "args": {
+    "command": "bash tools/cube_oneclick.sh > /tmp/install.log 2>&1; echo \"install exit=$?\"; bash tools/cube_sandbox_proof.sh",
+    "timeout": 1500
+  },
+  "note": "Fifth attempt: node id read from the CLI table (it is the first column, equal to the node IP), quota set before create, template build retried once with error logging."
+}

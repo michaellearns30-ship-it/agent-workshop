@@ -3,34 +3,13 @@
 #   template -> node quota -> sandbox -> command inside -> delete inside -> destroy.
 
 echo "########## 1.5 node quota"
-cubeopscli node list 2>&1 | head -20
-NODE_ID=$(cubeopscli node list --json 2>/dev/null | python3 -c "
-import json, sys
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    sys.exit(0)
-def walk(x):
-    if isinstance(x, dict):
-        for k, v in x.items():
-            if k.lower() in ('hostid', 'host_id', 'node_id', 'nodeid') and isinstance(v, str):
-                yield v
-            else:
-                yield from walk(v)
-    elif isinstance(x, list):
-        for i in x:
-            yield from walk(i)
-ids = list(dict.fromkeys(walk(d)))
-print(ids[0] if ids else '')
-")
+cubeopscli node list 2>&1 | head -10
+NODE_ID=$(cubeopscli node list 2>/dev/null | awk 'NR>1 && NF {print $1; exit}')
 echo "node id: ${NODE_ID:-NOT FOUND}"
 if [ -n "$NODE_ID" ]; then
-  echo "--- before ---"
-  cubeopscli node quota get "$NODE_ID" 2>&1 | head -25
-  echo "--- set ---"
-  cubeopscli node quota set "$NODE_ID" --mcpu 4000 --mem 12288Mi --mvm 20 --create-concurrent 4 --operator proof 2>&1 | head -25
-  echo "--- after ---"
-  cubeopscli node quota get "$NODE_ID" 2>&1 | head -25
+  echo "--- before ---"; cubeopscli node quota get "$NODE_ID" 2>&1 | head -20
+  echo "--- set ---";    cubeopscli node quota set "$NODE_ID" --mcpu 4000 --mem 12288Mi --mvm 20 --create-concurrent 4 --operator proof 2>&1 | head -20
+  echo "--- after ---";  cubeopscli node quota get "$NODE_ID" 2>&1 | head -20
 fi
 
 python3 -m venv /tmp/csdk >/dev/null 2>&1
@@ -49,30 +28,40 @@ name = None
 def show(x, limit=400):
     return str(x)[:limit]
 
-print("templates before:", Template.list(config=c))
-try:
+def build_once():
     tb = Template.build(image="python:3.11-slim", name="proof", writable_layer_size="2G",
                         cpu_count=2, memory_mb=2048, config=c)
-    print("build started:", show(tb, 250))
+    print("build started:", show(tb, 220))
     terminal = ("success", "succeeded", "ready", "failed", "error", "cancelled")
     status = tb
     for _ in range(90):
         time.sleep(5)
         status = Template.get_build_status(tb.template_id, tb.build_id, config=c)
-        if str(getattr(status, "status", "")).lower() in terminal:
+        st = str(getattr(status, "status", "")).lower()
+        if st in terminal:
             break
-    st = str(getattr(status, "status", "")).lower()
-    info = Template.get(tb.template_id, config=c)
-    print("template:", st, tb.template_id)
-    verdict["template"] = f"{st} (id {tb.template_id})"
-    name = getattr(info, "name", None) or tb.template_id
-    if st not in ("success", "succeeded", "ready"):
-        raise SystemExit(1)
-except SystemExit:
-    raise
-except Exception as exc:
-    verdict["template"] = f"FAILED {type(exc).__name__}: {show(exc, 300)}"
-    print("template failed:", verdict["template"])
+    return tb, str(getattr(status, "status", "")).lower(), status
+
+print("templates before:", Template.list(config=c))
+for attempt in (1, 2):
+    try:
+        tb, st, status = build_once()
+        print(f"attempt {attempt}: status={st} id={tb.template_id} err={show(getattr(status, 'error_message', ''), 200)}")
+        verdict["template"] = f"{st} (id {tb.template_id})"
+        if st in ("success", "succeeded", "ready"):
+            info = Template.get(tb.template_id, config=c)
+            name = getattr(info, "name", None) or tb.template_id
+            print("template cpu/mem:", getattr(info, "cpu_count", None), getattr(info, "memory_mb", None))
+            break
+        try:
+            print("build logs:", show(Template.get_build_logs(tb.template_id, tb.build_id, config=c), 900))
+        except Exception as exc:
+            print("no logs:", show(exc, 150))
+    except Exception as exc:
+        verdict["template"] = f"FAILED {type(exc).__name__}: {show(exc, 300)}"
+        print(f"attempt {attempt} raised:", verdict["template"])
+
+print("usable template:", name)
 
 print("\n########## 3. sandbox")
 sb = None
@@ -88,7 +77,7 @@ if sb is not None:
     try:
         out = sb.commands.run("echo MARKER-FROM-INSIDE-A-CUBESANDBOX; uname -a; id; cat /etc/os-release | head -2")
         print("\ncommand output:")
-        print(show(out, 800))
+        print(show(out, 900))
         verdict["command"] = "ok" if "MARKER-FROM-INSIDE-A-CUBESANDBOX" in str(out) else f"ran, marker missing: {show(out, 200)}"
     except Exception as exc:
         verdict["command"] = f"FAILED {type(exc).__name__}: {show(exc, 300)}"
@@ -96,10 +85,10 @@ if sb is not None:
 
     try:
         sb.commands.run("mkdir -p /tmp/proof && echo one > /tmp/proof/f")
-        print("\nbefore delete:", show(str(sb.commands.run("ls -la /tmp/proof")), 200))
+        print("\nbefore delete:", show(str(sb.commands.run("ls -la /tmp/proof")), 220))
         sb.commands.run("rm -rf /tmp/proof")
         after = str(sb.commands.run("ls /tmp/proof 2>&1 || echo REMOVED"))
-        print("after delete:", show(after, 200))
+        print("after delete:", show(after, 220))
         verdict["reset"] = "ok" if ("REMOVED" in after or "No such" in after) else f"unclear: {show(after, 200)}"
     except Exception as exc:
         verdict["reset"] = f"FAILED {type(exc).__name__}: {show(exc, 300)}"
