@@ -1,0 +1,9 @@
+{
+  "id": "0008-cube-proof4",
+  "kind": "run",
+  "args": {
+    "command": "bash tools/cube_oneclick.sh > /tmp/install.log 2>&1; echo \"install exit=$?\"; bash tools/cube_sandbox_proof.sh",
+    "timeout": 1500
+  },
+  "note": "Fourth attempt: the node registers with zero quota, so set it with cubeopscli node quota set (4000 mcpu / 12 GiB / 20 mvm), then build the template and create a real sandbox."
+}
