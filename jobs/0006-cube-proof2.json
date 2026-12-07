@@ -1,0 +1,9 @@
+{
+  "id": "0006-cube-proof2",
+  "kind": "run",
+  "args": {
+    "command": "bash tools/cube_oneclick.sh > /tmp/install.log 2>&1; echo \"install exit=$?\"; tail -n 15 /tmp/install.log; bash tools/cube_sandbox_proof.sh",
+    "timeout": 1500
+  },
+  "note": "Second attempt at the proof, now passing writable_layer_size=2G to Template.build. Build template, create sandbox, run a command inside it, delete a file inside, destroy it."
+}
