@@ -1,0 +1,23 @@
+{
+  "ran_at_utc": "2026-12-07T02:10:40Z",
+  "runner": {
+    "cpu": "unknown",
+    "cores": 4,
+    "device": "cpu"
+  },
+  "inputs": "chair horse",
+  "mc_resolution": "256",
+  "runs": [
+    {
+      "name": "chair",
+      "result": "fail",
+      "seconds": "0"
+    },
+    {
+      "name": "horse",
+      "result": "fail",
+      "seconds": "0"
+    }
+  ],
+  "meshes": []
+}
