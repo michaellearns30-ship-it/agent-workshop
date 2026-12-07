@@ -1,0 +1,9 @@
+{
+  "id": "0010-cube-proof6",
+  "kind": "run",
+  "args": {
+    "command": "bash tools/cube_oneclick.sh > /tmp/install.log 2>&1; echo \"install exit=$?\"; bash tools/cube_sandbox_proof.sh",
+    "timeout": 1500
+  },
+  "note": "Sixth attempt: node already had 8 cores / 20 GB / 39 slots free, so place the template on the node with cubemastercli tpl redo, then create with retries."
+}
