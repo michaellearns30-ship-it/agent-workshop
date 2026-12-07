@@ -1,0 +1,61 @@
+{
+  "ran_at_utc": "2026-12-07T02:21:36Z",
+  "runner": {
+    "cores": 4,
+    "device": "cpu",
+    "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.43"
+  },
+  "python": "3.11.18",
+  "inputs": "chair horse",
+  "mc_resolution": "256",
+  "imports": [
+    "The cache for model files in Transformers v4.22.0 has been updated. Migrating your old cache. This is a one-time only operation. You can interrupt this and resume the migration later on by calling `transformers.utils.move_cache()`.",
+    "OK torch 2.5.1+cpu",
+    "OK trimesh 4.0.5",
+    "FAIL rembg: ModuleNotFoundError: No module named 'onnxruntime'",
+    "OK numpy 2.4.6",
+    "OK torchmcubes 0.1.0",
+    "OK omegaconf 2.3.0",
+    "OK einops 0.7.0",
+    "",
+    "0it [00:00, ?it/s]",
+    "0it [00:00, ?it/s]",
+    "OK transformers 4.35.0",
+    "OK xatlas ",
+    "OK PIL 10.1.0",
+    "threads 2"
+  ],
+  "runs": [
+    {
+      "name": "chair",
+      "result": "fail",
+      "seconds": "0",
+      "log_tail": [
+        "Traceback (most recent call last):",
+        "  File \"/tmp/triposr/run.py\", line 7, in <module>",
+        "    import rembg",
+        "  File \"/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/rembg/__init__.py\", line 5, in <module>",
+        "    from .bg import remove",
+        "  File \"/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/rembg/bg.py\", line 7, in <module>",
+        "    import onnxruntime as ort",
+        "ModuleNotFoundError: No module named 'onnxruntime'"
+      ]
+    },
+    {
+      "name": "horse",
+      "result": "fail",
+      "seconds": "0",
+      "log_tail": [
+        "Traceback (most recent call last):",
+        "  File \"/tmp/triposr/run.py\", line 7, in <module>",
+        "    import rembg",
+        "  File \"/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/rembg/__init__.py\", line 5, in <module>",
+        "    from .bg import remove",
+        "  File \"/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/rembg/bg.py\", line 7, in <module>",
+        "    import onnxruntime as ort",
+        "ModuleNotFoundError: No module named 'onnxruntime'"
+      ]
+    }
+  ],
+  "meshes": []
+}
