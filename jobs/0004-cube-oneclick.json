@@ -1,0 +1,9 @@
+{
+  "id": "0004-cube-oneclick",
+  "kind": "run",
+  "args": {
+    "command": "bash tools/cube_oneclick.sh",
+    "timeout": 1500
+  },
+  "note": "Full attempt: mount 60 GB XFS at /data/cubelet, install CubeSandbox v0.8.0 one-click, then create a sandbox, run a command inside it, write and delete a file, and destroy it. Pass or fail, the log is the answer."
+}
